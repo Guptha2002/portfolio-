@@ -45,35 +45,204 @@
   const stars = new THREE.Points(starGeo, starMat);
   scene.add(stars);
 
-  /* ── Helper: glowing wireframe shape ──────────────────────── */
-  function makeShape(geometry, color, position) {
-    const mat = new THREE.MeshStandardMaterial({
-      color, emissive: color, emissiveIntensity: 0.35,
-      metalness: 0.3, roughness: 0.35, wireframe: false,
+  /* ── Tech-themed shape factories ──────────────────────────── */
+  function makeGroup(position) {
+    const g = new THREE.Group();
+    g.position.set(...position);
+    scene.add(g);
+    return g;
+  }
+  function glowMat(color, opacity = 1) {
+    return new THREE.MeshStandardMaterial({
+      color, emissive: color, emissiveIntensity: 0.45,
+      metalness: 0.3, roughness: 0.35, transparent: opacity < 1, opacity,
     });
-    const mesh = new THREE.Mesh(geometry, mat);
-    mesh.position.set(...position);
+  }
+  function lineMat(color, opacity = 0.6) {
+    return new THREE.LineBasicMaterial({ color, transparent: true, opacity });
+  }
 
-    const wireGeo = new THREE.EdgesGeometry(geometry);
-    const wireMat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.5 });
-    const wire = new THREE.LineSegments(wireGeo, wireMat);
-    mesh.add(wire);
+  /* Atom: nucleus + 3 tilted electron orbit rings */
+  function createAtom(color, position) {
+    const g = makeGroup(position);
+    g.add(new THREE.Mesh(new THREE.IcosahedronGeometry(0.55, 1), glowMat(color)));
 
-    scene.add(mesh);
-    return mesh;
+    const ringGeo = new THREE.TorusGeometry(2, 0.045, 8, 64);
+    const tilts = [0, Math.PI / 3, -Math.PI / 3];
+    g.userData.electrons = [];
+    tilts.forEach((tilt, i) => {
+      const ring = new THREE.Mesh(ringGeo, glowMat(color, 0.85));
+      ring.rotation.x = Math.PI / 2;
+      ring.rotation.y = tilt;
+      g.add(ring);
+
+      const electron = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 10), glowMat(0xffffff));
+      electron.userData = { angle: i * 2, tilt, radius: 2 };
+      g.add(electron);
+      g.userData.electrons.push(electron);
+    });
+    return g;
+  }
+
+  /* Neural network: central node + orbiting nodes connected by edges */
+  function createNetworkNodes(color, position) {
+    const g = makeGroup(position);
+    const nodeGeo = new THREE.SphereGeometry(0.18, 12, 12);
+    const center = new THREE.Mesh(nodeGeo, glowMat(color));
+    g.add(center);
+
+    const nodes = [center];
+    const count = 7;
+    for (let i = 0; i < count; i++) {
+      const phi = Math.acos(1 - 2 * (i + 0.5) / count);
+      const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+      const r = 2.2;
+      const node = new THREE.Mesh(nodeGeo, glowMat(color));
+      node.position.set(
+        r * Math.sin(phi) * Math.cos(theta),
+        r * Math.sin(phi) * Math.sin(theta),
+        r * Math.cos(phi)
+      );
+      g.add(node);
+      nodes.push(node);
+      const spoke = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), node.position]);
+      g.add(new THREE.Line(spoke, lineMat(color, 0.55)));
+    }
+    for (let i = 1; i < nodes.length; i++) {
+      const next = nodes[(i % (nodes.length - 1)) + 1];
+      const edge = new THREE.BufferGeometry().setFromPoints([nodes[i].position, next.position]);
+      g.add(new THREE.Line(edge, lineMat(color, 0.25)));
+    }
+    return g;
+  }
+
+  /* Data grid: 3x3x3 lattice of wireframe/solid cubes */
+  function createDataGrid(color, position) {
+    const g = makeGroup(position);
+    const size = 0.45;
+    const boxGeo = new THREE.BoxGeometry(size, size, size);
+    const edgeGeo = new THREE.EdgesGeometry(boxGeo);
+    for (let x = -1; x <= 1; x++) {
+      for (let y = -1; y <= 1; y++) {
+        for (let z = -1; z <= 1; z++) {
+          const pos = [x * 1.1, y * 1.1, z * 1.1];
+          const wire = new THREE.LineSegments(edgeGeo, lineMat(color, 0.65));
+          wire.position.set(...pos);
+          g.add(wire);
+          if ((x + y + z + 3) % 2 === 0) {
+            const cube = new THREE.Mesh(boxGeo, glowMat(color, 0.55));
+            cube.position.set(...pos);
+            g.add(cube);
+          }
+        }
+      }
+    }
+    return g;
+  }
+
+  /* Circuit board: base plate + component blocks + trace lines */
+  function createCircuitBoard(color, position) {
+    const g = makeGroup(position);
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(4, 0.12, 4),
+      new THREE.MeshStandardMaterial({ color: 0x12121f, metalness: 0.4, roughness: 0.6 })
+    );
+    g.add(base);
+
+    const compGeo = new THREE.BoxGeometry(0.3, 0.3, 0.3);
+    const pts = [];
+    for (let i = 0; i < 10; i++) {
+      const x = (Math.random() - 0.5) * 3.2;
+      const z = (Math.random() - 0.5) * 3.2;
+      pts.push([x, z]);
+      const comp = new THREE.Mesh(compGeo, glowMat(color));
+      comp.position.set(x, 0.2, z);
+      g.add(comp);
+    }
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x1, z1] = pts[i];
+      const [x2, z2] = pts[i + 1];
+      const trace = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(x1, 0.07, z1), new THREE.Vector3(x2, 0.07, z2),
+      ]);
+      g.add(new THREE.Line(trace, lineMat(color, 0.5)));
+    }
+    return g;
+  }
+
+  /* Wireframe globe with highlighted "connection" points */
+  function createGlobe(color, position) {
+    const g = makeGroup(position);
+    const sphere = new THREE.Mesh(
+      new THREE.SphereGeometry(2, 22, 16),
+      new THREE.MeshBasicMaterial({ color, wireframe: true, transparent: true, opacity: 0.45 })
+    );
+    g.add(sphere);
+    for (let i = 0; i < 5; i++) {
+      const phi = Math.random() * Math.PI;
+      const theta = Math.random() * Math.PI * 2;
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 8), glowMat(0xffffff));
+      dot.position.set(
+        2 * Math.sin(phi) * Math.cos(theta),
+        2 * Math.cos(phi),
+        2 * Math.sin(phi) * Math.sin(theta)
+      );
+      g.add(dot);
+    }
+    return g;
+  }
+
+  /* DNA-style double helix */
+  function createHelix(color, position) {
+    const g = makeGroup(position);
+    const turns = 3, pointsPerTurn = 10, radius = 1.2, height = 4.5;
+    const total = turns * pointsPerTurn;
+    const sphereGeo = new THREE.SphereGeometry(0.12, 8, 8);
+    for (let i = 0; i <= total; i++) {
+      const angle = (i / pointsPerTurn) * Math.PI * 2;
+      const y = (i / total) * height - height / 2;
+      const p1 = new THREE.Vector3(Math.cos(angle) * radius, y, Math.sin(angle) * radius);
+      const p2 = new THREE.Vector3(Math.cos(angle + Math.PI) * radius, y, Math.sin(angle + Math.PI) * radius);
+      const s1 = new THREE.Mesh(sphereGeo, glowMat(color));
+      s1.position.copy(p1);
+      g.add(s1);
+      const s2 = new THREE.Mesh(sphereGeo, glowMat(color));
+      s2.position.copy(p2);
+      g.add(s2);
+      if (i % 3 === 0) {
+        const rung = new THREE.BufferGeometry().setFromPoints([p1, p2]);
+        g.add(new THREE.Line(rung, lineMat(color, 0.4)));
+      }
+    }
+    return g;
+  }
+
+  /* Signal / broadcast rings */
+  function createSignalRings(color, position) {
+    const g = makeGroup(position);
+    g.userData.rings = [];
+    for (let i = 0; i < 3; i++) {
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(1 + i * 0.8, 0.05, 8, 48),
+        glowMat(color, 0.8 - i * 0.2)
+      );
+      g.add(ring);
+      g.userData.rings.push(ring);
+    }
+    return g;
   }
 
   const PURPLE = 0x7c3aed, CYAN = 0x06b6d4, GREEN = 0x10b981, PINK = 0xd4537e;
 
-  /* One signature shape positioned near each section's camera stop */
+  /* One tech-themed shape positioned near each section's camera stop */
   const shapes = [
-    makeShape(new THREE.IcosahedronGeometry(2.2, 0), PURPLE, [4, 1, -2]),      // hero
-    makeShape(new THREE.TorusKnotGeometry(1.4, 0.4, 100, 16), CYAN, [-5, -1, -22]), // about
-    makeShape(new THREE.OctahedronGeometry(2, 0), GREEN, [5, 2, -42]),         // skills
-    makeShape(new THREE.DodecahedronGeometry(2, 0), PURPLE, [-4, -2, -62]),    // projects
-    makeShape(new THREE.TorusGeometry(2, 0.5, 16, 64), CYAN, [4, 1, -82]),     // experience
-    makeShape(new THREE.IcosahedronGeometry(1.8, 1), PINK, [-5, 0, -102]),     // certificates
-    makeShape(new THREE.SphereGeometry(2, 16, 16), GREEN, [0, 0, -122]),      // contact
+    createAtom(PURPLE, [4, 1, -2]),             // hero
+    createNetworkNodes(CYAN, [-5, -1, -22]),    // about
+    createDataGrid(GREEN, [5, 2, -42]),         // skills
+    createCircuitBoard(PURPLE, [-4, -2, -62]),  // projects
+    createGlobe(CYAN, [4, 1, -82]),             // experience
+    createHelix(PINK, [-5, 0, -102]),           // certificates
+    createSignalRings(GREEN, [0, 0, -122]),     // contact
   ];
 
   /* ── Camera waypoints (one per section, in document order) ── */
@@ -167,8 +336,26 @@
     camera.position.y += mouseY * 0.3;
 
     shapes.forEach((s, i) => {
-      s.rotation.x = t * 0.15 + i;
-      s.rotation.y = t * 0.2 + i * 0.5;
+      s.rotation.x = t * 0.12 + i;
+      s.rotation.y = t * 0.16 + i * 0.5;
+
+      if (s.userData.electrons) {
+        s.userData.electrons.forEach((e, idx) => {
+          const speed = 0.8 + idx * 0.25;
+          const angle = t * speed + e.userData.angle;
+          const r = e.userData.radius;
+          const tilt = e.userData.tilt;
+          const lx = Math.cos(angle) * r;
+          const ly = Math.sin(angle) * r;
+          e.position.set(lx * Math.cos(tilt), ly, lx * Math.sin(tilt));
+        });
+      }
+      if (s.userData.rings) {
+        s.userData.rings.forEach((ring, idx) => {
+          const scale = 1 + 0.15 * Math.sin(t * 1.5 + idx * 0.6);
+          ring.scale.set(scale, scale, scale);
+        });
+      }
     });
 
     stars.rotation.y = t * 0.01;
